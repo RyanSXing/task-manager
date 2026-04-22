@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Task Manager</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      background: #f4f6f8;
+      color: #222;
+      padding: 2rem;
+    }
+
+    h1 { margin-bottom: 2rem; font-size: 1.6rem; }
+    h2 { margin-bottom: 1rem; font-size: 1.1rem; color: #444; }
+
+    section {
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 2rem;
+    }
+
+    /* Table */
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid #eee; }
+    th { background: #f0f2f4; font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    #no-tasks { color: #888; font-size: 0.9rem; margin-top: 0.5rem; display: none; }
+
+    /* Form */
+    form { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem 1.5rem; }
+    form .full { grid-column: 1 / -1; }
+
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
+    input, select, textarea {
+      padding: 0.5rem 0.6rem;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      font-size: 0.9rem;
+      font-family: inherit;
+      width: 100%;
+    }
+    textarea { resize: vertical; min-height: 80px; }
+
+    button {
+      padding: 0.5rem 1.1rem;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 0.875rem;
+      font-weight: 500;
+    }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-danger { background: #ef4444; color: #fff; padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+    .btn-danger:hover { background: #dc2626; }
+    .btn-ai { background: #7c3aed; color: #fff; }
+    .btn-ai:hover { background: #6d28d9; }
+
+    #form-actions { display: flex; gap: 0.75rem; align-items: center; }
+    #form-error, #suggest-error { color: #dc2626; font-size: 0.82rem; margin-top: 0.4rem; }
+
+    /* AI section */
+    #suggest-area { display: flex; flex-direction: column; gap: 0.75rem; }
+    #suggest-status { font-size: 0.85rem; color: #555; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+
+<h1>Task Manager</h1>
+
+<!-- ── 1. Task List ── -->
+<section>
+  <h2>All Tasks</h2>
+  <table id="task-table">
+    <thead>
+      <tr>
+        <th>Title</th>
+        <th>Priority</th>
+        <th>Status</th>
+        <th>Due Date</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="task-body"></tbody>
+  </table>
+  <p id="no-tasks">No tasks yet.</p>
+</section>
+
+<!-- ── 2. Create Task Form ── -->
+<section>
+  <h2>Create Task</h2>
+  <form id="task-form">
+    <label class="full">
+      Title *
+      <input type="text" id="f-title" required />
+    </label>
+    <label class="full">
+      Description
+      <textarea id="f-description"></textarea>
+    </label>
+    <label>
+      Due Date
+      <input type="date" id="f-dueDate" />
+    </label>
+    <label>
+      Priority
+      <select id="f-priority">
+        <option value="LOW">LOW</option>
+        <option value="MEDIUM" selected>MEDIUM</option>
+        <option value="HIGH">HIGH</option>
+      </select>
+    </label>
+    <label>
+      Status
+      <select id="f-status">
+        <option value="TODO" selected>TODO</option>
+        <option value="IN_PROGRESS">IN_PROGRESS</option>
+        <option value="DONE">DONE</option>
+      </select>
+    </label>
+    <div class="full" id="form-actions">
+      <button type="submit" class="btn-primary">Save Task</button>
+      <span id="form-error"></span>
+    </div>
+  </form>
+</section>
+
+<!-- ── 3. AI Suggest ── -->
+<section>
+  <h2>AI Suggest</h2>
+  <div id="suggest-area">
+    <label>
+      Describe your task in plain English
+      <textarea id="suggest-input" placeholder="e.g. I need to finish the quarterly report by end of month"></textarea>
+    </label>
+    <div style="display:flex; gap:0.75rem; align-items:center;">
+      <button class="btn-ai" id="suggest-btn">Suggest</button>
+      <span id="suggest-status"></span>
+    </div>
+    <span id="suggest-error"></span>
+  </div>
+</section>
+
+<script>
+  const API = '/tasks';
+
+  // ── Helpers ──────────────────────────────────────────────────────────────
+
+  function fmt(val) { return val ?? '—'; }
+
+  function setError(el, msg) { el.textContent = msg; }
+
+  function appendCell(row, value) {
+    const td = document.createElement('td');
+    td.textContent = fmt(value);
+    row.appendChild(td);
+  }
+
+  // ── Load & render tasks ──────────────────────────────────────────────────
+
+  async function loadTasks() {
+    const tbody = document.getElementById('task-body');
+    const noTasks = document.getElementById('no-tasks');
+    try {
+      const res = await fetch(API);
+      const tasks = await res.json();
+      tbody.innerHTML = '';
+      if (tasks.length === 0) {
+        noTasks.style.display = 'block';
+        return;
+      }
+      noTasks.style.display = 'none';
+      tasks.forEach(t => {
+        const tr = document.createElement('tr');
+        appendCell(tr, t.title);
+        appendCell(tr, t.priority);
+        appendCell(tr, t.status);
+        appendCell(tr, t.dueDate);
+
+        const actionTd = document.createElement('td');
+        const button = document.createElement('button');
+        button.className = 'btn-danger';
+        button.textContent = 'Delete';
+        button.addEventListener('click', () => deleteTask(t.id));
+        actionTd.appendChild(button);
+        tr.appendChild(actionTd);
+        tbody.appendChild(tr);
+      });
+    } catch (e) {
+      noTasks.textContent = 'Failed to load tasks.';
+      noTasks.style.display = 'block';
+    }
+  }
+
+  // ── Delete ───────────────────────────────────────────────────────────────
+
+  async function deleteTask(id) {
+    if (!confirm('Delete this task?')) return;
+    const res = await fetch(`${API}/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      alert('Failed to delete task.');
+      return;
+    }
+    loadTasks();
+  }
+
+  // ── Create task form ─────────────────────────────────────────────────────
+
+  document.getElementById('task-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('form-error');
+    setError(errEl, '');
+
+    const body = {
+      title:       document.getElementById('f-title').value.trim(),
+      description: document.getElementById('f-description').value.trim() || null,
+      dueDate:     document.getElementById('f-dueDate').value || null,
+      priority:    document.getElementById('f-priority').value,
+      status:      document.getElementById('f-status').value,
+    };
+
+    const res = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    if (res.ok) {
+      e.target.reset();
+      document.getElementById('f-priority').value = 'MEDIUM';
+      document.getElementById('f-status').value = 'TODO';
+      loadTasks();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setError(errEl, data.errors?.join(', ') || data.error || 'Failed to create task.');
+    }
+  });
+
+  // ── AI Suggest ───────────────────────────────────────────────────────────
+
+  function prefillForm(task) {
+    document.getElementById('f-title').value       = task.title ?? '';
+    document.getElementById('f-description').value = task.description ?? '';
+    document.getElementById('f-dueDate').value      = task.dueDate ?? '';
+    document.getElementById('f-priority').value     = task.priority ?? 'MEDIUM';
+    document.getElementById('f-status').value       = task.status ?? 'TODO';
+  }
+
+  document.getElementById('suggest-btn').addEventListener('click', async () => {
+    const input   = document.getElementById('suggest-input').value.trim();
+    const statusEl = document.getElementById('suggest-status');
+    const errEl   = document.getElementById('suggest-error');
+    setError(errEl, '');
+
+    if (!input) { setError(errEl, 'Please enter a description.'); return; }
+
+    statusEl.textContent = 'Thinking...';
+    document.getElementById('suggest-btn').disabled = true;
+
+    try {
+      const res = await fetch(`${API}/suggest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: input }),
+      });
+
+      if (res.ok) {
+        const task = await res.json();
+        prefillForm(task);
+        statusEl.textContent = 'Form pre-filled — review and save.';
+        document.getElementById('suggest-input').value = '';
+        document.querySelector('#task-form').scrollIntoView({ behavior: 'smooth' });
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(errEl, data.error || 'Suggestion failed.');
+        statusEl.textContent = '';
+      }
+    } catch (e) {
+      setError(errEl, 'Request failed.');
+      statusEl.textContent = '';
+    } finally {
+      document.getElementById('suggest-btn').disabled = false;
+    }
+  });
+
+  // ── Init ─────────────────────────────────────────────────────────────────
+  loadTasks();
+</script>
+</body>
+</html>
